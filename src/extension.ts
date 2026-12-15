@@ -12,75 +12,42 @@ let isConnected = false;
 
 /* -------------------- Utils -------------------- */
 
-async function chooseOrCreateWorkingDirectory(): Promise<string | undefined> {
-  // 1. Choose parent folder
-  const parentUri = await vscode.window.showOpenDialog({
-    canSelectFolders: true,
-    canSelectFiles: false,
-    canSelectMany: false,
-    openLabel: "Seleziona la cartella padre"
-  });
+function isForbiddenWorkingDirectory(folderPath: string): boolean {
+  const selected = path.resolve(folderPath);
 
-  if (!parentUri || parentUri.length === 0) {
-    return undefined;
-  }
+  // Desktop "classico"
+  const homeDesktop = path.resolve(os.homedir(), 'Desktop');
 
-  const parentPath = parentUri[0].fsPath;
+  // Su Linux/macOS a volte esiste anche la cartella localizzata "Scrivania"
+  const homeScrivania = path.resolve(os.homedir(), 'Scrivania');
 
-  // 2. Ask new folder name
-  const folderName = await vscode.window.showInputBox({
-    prompt: "Nome della nuova cartella di lavoro",
-    placeHolder: "es. Compito_Rossi_12345",
-    ignoreFocusOut: true,
-    validateInput: (value) => {
-      if (!value || !value.trim()) {
-        return "Il nome della cartella non può essere vuoto.";
-      }
+  const forbidden = new Set<string>([
+    homeDesktop,
+    homeScrivania
+  ]);
 
-      // Windows-invalid chars + a few universally problematic ones
-      if (/[<>:"/\\|?*\x00-\x1F]/.test(value)) {
-        return "Il nome contiene caratteri non validi.";
-      }
-
-      if (value === "." || value === "..") {
-        return "Nome cartella non valido.";
-      }
-
-      return null;
-    }
-  });
-
-  if (!folderName) {
-    return undefined;
-  }
-
-  const workingDir = path.join(parentPath, folderName.trim());
-
-  try {
-    await fs.promises.mkdir(workingDir, { recursive: false });
-  } catch (err: any) {
-    if (err?.code === "EEXIST") {
-      const choice = await vscode.window.showWarningMessage(
-        `La cartella "${folderName}" esiste già. Vuoi usarla comunque?`,
-        "Usa cartella esistente",
-        "Annulla"
-      );
-
-      if (choice !== "Usa cartella esistente") {
-        return undefined;
-      }
-    } else {
-      throw err;
-    }
-  }
-
-  return workingDir;
+  return forbidden.has(selected);
 }
 
+/*
 function getGlobalConfigPath(): string {
   const platform = process.platform;
   if (platform === 'win32') {
     return path.join(process.env.APPDATA || '', 'sce-unina', 'config.json');
+  } else if (platform === 'darwin') {
+    return path.join(process.env.HOME || '', 'Library', 'Application Support', 'sce-unina', 'config.json');
+  } else {
+    return path.join(process.env.HOME || '', '.config', 'sce-unina', 'config.json');
+  }
+}
+*/
+
+function getGlobalConfigPath(): string {
+  const platform = process.platform;
+
+  if (platform === 'win32') {
+    const baseDir = 'B:\\sce-unina';
+    return path.join(baseDir, 'config.json');
   } else if (platform === 'darwin') {
     return path.join(process.env.HOME || '', 'Library', 'Application Support', 'sce-unina', 'config.json');
   } else {
@@ -98,8 +65,23 @@ export async function getServerUrl(): Promise<string> {
   return 'http://127.0.0.1:5001';
 }
 
+
+
+/*
 export async function setServerUrl(newUrl: string): Promise<void> {
   const configPath = getGlobalConfigPath();
+  await fs.promises.mkdir(path.dirname(configPath), { recursive: true });
+  await fs.promises.writeFile(configPath, JSON.stringify({ serverUrl: newUrl }, null, 2));
+}
+*/
+
+export async function setServerUrl(newUrl: string): Promise<void> {
+  const configPath = getGlobalConfigPath();
+
+  if (process.platform === 'win32' && !fs.existsSync('B:\\')) {
+    throw new Error('Unità B: non disponibile');
+  }
+
   await fs.promises.mkdir(path.dirname(configPath), { recursive: true });
   await fs.promises.writeFile(configPath, JSON.stringify({ serverUrl: newUrl }, null, 2));
 }
@@ -461,6 +443,12 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     const workingDir = folderUri[0].fsPath;
+
+    if (isForbiddenWorkingDirectory(workingDir)) {
+      return vscode.window.showErrorMessage(
+        "Non è consentito usare Desktop come cartella di lavoro. Seleziona un'altra cartella."
+      );
+    }
 
     // 4. Download ed estrazione/salvataggio nella cartella scelta
     await vscode.window.withProgress(
